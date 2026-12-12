@@ -51,7 +51,7 @@ class ProcessTest(unittest.IsolatedAsyncioTestCase):
                 self.process.kill();await self.process.wait()
 
     async def test_help_version_and_invalid_options(self):
-        for args, code, text in [(['--help'], 0, b'--bind'), (['--version'], 0, b'0.1.1'), (['--port', '65536'], 2, b'0..65535')]:
+        for args, code, text in [(['--help'], 0, b'--bind'), (['--version'], 0, b'0.1.2'), (['--port', '65536'], 2, b'0..65535')]:
             process = await asyncio.create_subprocess_exec(*self.command, *args,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             out, error = await asyncio.wait_for(process.communicate(), 20)

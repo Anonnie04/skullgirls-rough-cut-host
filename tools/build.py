@@ -37,11 +37,11 @@ def collect_licenses(destination):
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument('--version', default='0.1.1')
+    args.add_argument('--version', default='0.1.2')
     options = args.parse_args()
     version = options.version.removeprefix('v')
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?', version):
-        args.error('version must look like 0.1.1 or 0.1.1-dev')
+        args.error('version must look like 0.1.2 or 0.1.2-dev')
     system = platform.system().lower()
     if system not in ('linux', 'windows') or platform.machine().lower() not in ('amd64', 'x86_64'):
         args.error('native releases currently target Linux and Windows x86-64; use Python source on other systems')

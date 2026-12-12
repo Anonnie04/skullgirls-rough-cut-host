@@ -48,8 +48,9 @@ async def serve(options):
             address = sock.getsockname()
             print(f'Skullgirls: Rough Cut Host {__version__} listening on {address[0]}:{address[1]}', flush=True)
         print('Relay protocols 1/2 and multiplayer lobbies 3 enabled. Stop with Ctrl+C.', flush=True)
-        async with server:
-            await stop.wait()
+        # The server context manager waits for clients on exit in Python 3.12+.
+        # Close our tracked connections in finally before awaiting that exit.
+        await stop.wait()
     finally:
         if server:
             server.close()

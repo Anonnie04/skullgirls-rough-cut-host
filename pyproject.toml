@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skullgirls-rough-cut-host"
+version = "0.1.0"
+description = "Steam-free multiplayer lobby and relay host for Skullgirls: Rough Cut"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{name = "Anonnie04"}]
+dependencies = []
+
+[project.scripts]
+rough-cut-host = "rough_cut_host.cli:main"
+
+[project.urls]
+Homepage = "https://anonnie04.github.io/skullgirls-rough-cut-host/"
+Repository = "https://github.com/Anonnie04/skullgirls-rough-cut-host"
+Issues = "https://github.com/Anonnie04/skullgirls-rough-cut-host/issues"
+
+[tool.setuptools.packages.find]
+include = ["rough_cut_host*"]

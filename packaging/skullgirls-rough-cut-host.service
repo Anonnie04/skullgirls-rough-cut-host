@@ -1,0 +1,25 @@
+[Unit]
+Description=Skullgirls Rough Cut multiplayer host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/skullgirls-rough-cut-host
+Environment=HOST_BIND=127.0.0.1
+Environment=HOST_PORT=24517
+Environment=HOST_MAX_ROOMS=32
+EnvironmentFile=-/etc/default/skullgirls-rough-cut-host
+ExecStart=/opt/skullgirls-rough-cut-host/skullgirls-rough-cut-host --bind ${HOST_BIND} --port ${HOST_PORT} --max-rooms ${HOST_MAX_ROOMS}
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

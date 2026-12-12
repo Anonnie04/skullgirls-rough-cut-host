@@ -1,0 +1,93 @@
+name: Linux and Windows host
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+        python: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test source without game assets
+        run: python -m unittest discover -s tests -v
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux
+            binary: skullgirls-rough-cut-host
+          - os: windows-2022
+            platform: windows
+            binary: skullgirls-rough-cut-host.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-build.txt
+      - name: Build native package
+        run: python tools/build.py --version "${{ github.ref_type == 'tag' && github.ref_name || '0.1.0-dev' }}"
+      - name: Test bundled executable, lobby and spectator transport
+        run: python tools/smoke_bundle.py --executable "build/bundle/skullgirls-rough-cut-host/${{ matrix.binary }}"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: host-${{ matrix.platform }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: host-*
+          path: dist
+          merge-multiple: true
+      - name: Verify both platform archives and write checksums
+        shell: python
+        run: |
+          import hashlib
+          from pathlib import Path
+          files = [Path('dist/Skullgirls-Rough-Cut-Host-linux-x86_64.tar.gz'), Path('dist/Skullgirls-Rough-Cut-Host-windows-x86_64.zip')]
+          for file in files:
+              assert file.is_file() and file.stat().st_size > 1000000, file
+          Path('dist/SHA256SUMS.txt').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in files))
+      - name: Publish both builds together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/Skullgirls-Rough-Cut-Host-linux-x86_64.tar.gz \
+            dist/Skullgirls-Rough-Cut-Host-windows-x86_64.zip \
+            dist/SHA256SUMS.txt \
+            --verify-tag --draft --title "Rough Cut Host $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

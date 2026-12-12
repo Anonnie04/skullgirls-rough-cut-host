@@ -2,7 +2,6 @@
 
 Standalone multiplayer host for [Skullgirls: Rough Cut](https://github.com/Anonnie04/skullgirls-rough-cut).
 Linux and Windows builds are available from [Releases](https://github.com/Anonnie04/skullgirls-rough-cut-host/releases/latest).
-The [download page](https://anonnie04.github.io/skullgirls-rough-cut-host/) links to both.
 
 The host provides lobbies, quick matching, room browsing, chat, challenger queues,
 ready/load barriers, input relay, late-joining spectators, results, rematches and
@@ -68,8 +67,7 @@ assets are transmitted. Long spectator histories spill to a temporary file.
 Traffic is unencrypted and room codes are not account authentication. Use this
 development host on localhost or a trusted network. Binding `0.0.0.0` opens the
 listener on all IPv4 interfaces; firewall/router configuration is up to the host
-operator. GitHub Pages serves the download page; it does not run the multiplayer
-server for you.
+operator. Run the multiplayer server on your own computer or hosting provider.
 
 ## Options
 

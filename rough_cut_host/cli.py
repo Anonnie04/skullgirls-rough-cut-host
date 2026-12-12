@@ -53,7 +53,6 @@ async def serve(options):
     finally:
         if server:
             server.close()
-            await server.wait_closed()
         for writer in tuple(writers):
             writer.close()
         if handlers:
@@ -61,6 +60,8 @@ async def serve(options):
             for task in pending:
                 task.cancel()
             await asyncio.gather(*done, *pending, return_exceptions=True)
+        if server:
+            await server.wait_closed()
         for sig in installed:
             loop.remove_signal_handler(sig)
         print('Host stopped.', flush=True)

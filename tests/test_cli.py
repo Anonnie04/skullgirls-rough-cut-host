@@ -55,7 +55,7 @@ class ProcessTest(unittest.IsolatedAsyncioTestCase):
                 self.process.kill();await self.process.wait()
 
     async def test_help_version_and_invalid_options(self):
-        for args, code, text in [(['--help'], 0, b'--bind'), (['--version'], 0, b'0.1.2'),
+        for args, code, text in [(['--help'], 0, b'--bind'), (['--version'], 0, b'0.1.3'),
                                  (['--port', '65536'], 2, b'0..65535'), (['--timeout', 'nan'], 2, b'positive'),
                                  (['--cert', 'partial'], 1, b'both --cert and --key'),
                                  (['--bind', '0.0.0.0', '--port', '0'], 1, b'--cert and --key'),

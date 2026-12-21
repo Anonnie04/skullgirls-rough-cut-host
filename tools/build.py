@@ -33,6 +33,10 @@ def collect_licenses(destination):
     if not copies:
         raise RuntimeError('PyInstaller license text is missing from the build environment')
     shutil.copy2(distribution.locate_file(copies[0]), destination/'PYINSTALLER-COPYING.txt')
+    openssl_license = Path('/usr/share/doc/libssl3/copyright')
+    if sys.platform == 'linux' and openssl_license.is_file():
+        shutil.copy2(openssl_license, destination/'OpenSSL-copyright.txt')
+        shutil.copy2('/usr/share/common-licenses/Apache-2.0', destination/'Apache-2.0.txt')
 
 
 def main():

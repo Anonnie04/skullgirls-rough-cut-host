@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Temporary Rough Cut frame relay; deliberately not the retail Steam protocol."""
-import argparse
 import asyncio
 import secrets
 import struct
@@ -17,6 +16,21 @@ class Host:
         self.timeout = timeout
         self.max_rooms = max_rooms
         self.lobby = LobbyHost(max_rooms)
+
+    async def wait_for_partner(self, ready, reader, writer):
+        # No frame may be consumed before pairing. Check for a closed connection
+        # while waiting so an abandoned room does not occupy a slot for 30s.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time()+self.timeout
+        while not ready.is_set():
+            remaining = deadline-loop.time()
+            if remaining <= 0 or reader.at_eof() or writer.is_closing():
+                return False
+            try:
+                await asyncio.wait_for(ready.wait(), min(.25, remaining))
+            except asyncio.TimeoutError:
+                continue
+        return True
 
     async def handle(self, reader, writer):
         room = None
@@ -49,10 +63,9 @@ class Host:
                 for i, (_, target, own_delay) in enumerate(room['peers']):
                     target.write(WELCOME.pack(b'SGOK', i, own_delay,
                                              room['peers'][1-i][2], 0, room['seed'], version))
-                await asyncio.gather(*(p[1].drain() for p in room['peers']))
+                await asyncio.wait_for(asyncio.gather(*(p[1].drain() for p in room['peers'])), 5)
                 room['ready'].set()
-            await asyncio.wait_for(room['ready'].wait(), self.timeout)
-            if room['closed']:
+            if not await self.wait_for_partner(room['ready'], reader, writer) or room['closed']:
                 return
             other = room['peers'][1-side][1]
             expected = delay
@@ -88,4 +101,3 @@ class Host:
                 await writer.wait_closed()
             except (ConnectionError, OSError):
                 pass
-

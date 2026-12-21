@@ -11,8 +11,23 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now skullgirls-rough-cut-host
 ```
 
-Edit `/etc/default/skullgirls-rough-cut-host` to set `HOST_BIND=0.0.0.0` for LAN
-access, change the port, or change the room limit. Apply edits with:
+For Internet play, put the server's certificate chain and private key at
+`/etc/rough-cut/fullchain.pem` and `/etc/rough-cut/privkey.pem` with the key
+readable only by root. Use `sudo systemctl edit skullgirls-rough-cut-host`
+to add this drop-in. systemd supplies the files to the dynamic service user.
+
+```ini
+[Service]
+LoadCredential=cert.pem:/etc/rough-cut/fullchain.pem
+LoadCredential=key.pem:/etc/rough-cut/privkey.pem
+Environment=HOST_TLS_CERT=%d/cert.pem
+Environment=HOST_TLS_KEY=%d/key.pem
+```
+
+Set `HOST_BIND=0.0.0.0` in `/etc/default/skullgirls-rough-cut-host`. The host
+refuses public binds without TLS. Permit the selected TCP port and use the
+DNS name on the certificate in the client. Apply edits and renewals with
+the commands below and verify that the log reports TLS enabled.
 
 ```sh
 sudo systemctl restart skullgirls-rough-cut-host

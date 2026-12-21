@@ -60,13 +60,25 @@ class Member:
     cursor: int = 0
     last_message: float = 0
     last_chat: float = 0
+    control_credit: float = 40
+    control_time: float = field(default_factory=time.monotonic)
     queue: object = field(default_factory=lambda: asyncio.Queue(maxsize=512))
+
+    def accept_control(self, now):
+        # Limit actions that fan out to the room without throttling gameplay.
+        self.control_credit = min(40, self.control_credit + (now-self.control_time)*10)
+        self.control_time = now
+        if self.control_credit < 1:
+            return False
+        self.control_credit -= 1
+        return True
 
 
 @dataclass
 class Room:
     key: bytes
     build: bytes
+    quick: bool = False
     members: list = field(default_factory=list)
     players: list = field(default_factory=list)
     epoch: int = 0
@@ -114,10 +126,35 @@ class LobbyHost:
         room.phase = 0
         room.results.clear()
         room.checksums.clear()
+        room.inputs = [deque(), deque()]
+        room.history.clear()
+        room.match = b''
+        room.last_winner = -1
         for m in room.members:
             m.ready = m.loaded = False
         self.broadcast(room, 17, reason.encode('utf-8')[:240])
         self.state(room)
+        for member in room.members:
+            self.send_selections(room, member)
+
+    def send_selections(self, room, member):
+        for i, player in enumerate(room.players):
+            if player.proposal:
+                self.send(member, 3, bytes([i])+player.proposal)
+            self.send(member, 21, bytes([i])+player.voices)
+
+    def change_players(self, room, departing, reason, requeue=False):
+        # Publish only the final seat assignment. Two returns for the same match
+        # must not rotate two challengers or disconnect the newly queued player.
+        room.players.remove(departing)
+        if requeue:
+            departing.proposal = b''
+            departing.voices = bytes(42)
+            room.members.append(departing)
+        self.promote(room)
+        room.wins = [0, 0]
+        room.epoch = self.new_epoch()
+        self.stop(room, reason)
 
     def promote(self, room):
         for m in room.members:
@@ -128,15 +165,20 @@ class LobbyHost:
                 m.ready = False
 
     def list_rooms(self, member, build):
-        rows = [r for r in self.rooms.values() if r.build == build]
+        # Protocol 3 has a one-byte listing count, even on larger servers.
+        rows = [r for r in self.rooms.values() if r.build == build][:255]
         payload = bytes([len(rows)])
         for room in rows:
             payload += struct.pack('<32sBBB', room.key, len(room.players), len(room.members)-len(room.players), room.phase)
         self.send(member, 19, payload)
 
-    def start(self, room):
+    def new_epoch(self):
         self.next_epoch = (self.next_epoch+1) & 0xffffffff
-        room.epoch = self.next_epoch
+        return self.next_epoch
+
+    def start(self, room):
+        room.epoch = self.new_epoch()
+        room.last_winner = -1
         room.phase = 1
         host = PROPOSAL.unpack(room.players[0].proposal)
         # Player one controls stage/rules. Both players inspect before readying.
@@ -225,6 +267,7 @@ class LobbyHost:
             m.loaded = True
             if room.phase == 1 and len(room.players) == 2 and all(p.loaded for p in room.players):
                 room.phase = 2
+                room.deadline = time.monotonic()+35  # Includes the peer handshake.
                 self.broadcast(room, 7, struct.pack('<I', room.epoch))
                 self.state(room)
             elif not playing and room.phase in (2, 3):
@@ -246,6 +289,8 @@ class LobbyHost:
             room.input_next[side] += 1
             while room.inputs[0] and room.inputs[1]:
                 room.history.append(room.inputs[0].popleft()+room.inputs[1].popleft())
+                if not room.results:
+                    room.deadline = time.monotonic()+30
             self.spectators(room)
         elif kind == 11:
             if not playing or room.phase != 2 or len(data) != 12:
@@ -273,6 +318,12 @@ class LobbyHost:
             if epoch != room.epoch or frame > room.input_next[side] or winner not in (-1, 0, 1) or match_over > 1:
                 raise ValueError('Unconfirmed result')
             result = (frame, winner, match_over)
+            if side in room.results:
+                if room.results[side] != result:
+                    self.stop(room, 'Conflicting match results from one player.')
+                return
+            if not room.results:
+                room.deadline = time.monotonic()+30
             room.results[side] = result
             if len(room.results) == 2:
                 if room.results[0] != room.results[1]:
@@ -287,20 +338,19 @@ class LobbyHost:
                 self.broadcast(room, 12, data)
                 self.state(room)
         elif kind == 13:
-            if not playing or len(data) != 4 or data != struct.pack('<I', room.epoch):
-                raise ValueError('Stale lobby request')
-            self.stop(room, 'Returned to lobby.')
+            if len(data) != 4:
+                raise ValueError('Invalid lobby request')
+            if data != struct.pack('<I', room.epoch) or not playing:
+                return
             # Winner stays; a waiting challenger replaces the loser on lobby return.
             if len(room.players) == 2:
                 queued = [p for p in room.members if p.role != 3 and p not in room.players]
                 if queued:
-                    old = room.players.pop(1-room.last_winner if room.last_winner>=0 else 1)
+                    old = room.players[1-room.last_winner if room.last_winner>=0 else 1]
                     room.members.remove(old)
-                    room.members.append(old)
-                    self.promote(room)
-                    room.wins = [0, 0]
-                    room.last_winner = -1
-            self.state(room)
+                    self.change_players(room, old, 'Next challenger joined.', requeue=True)
+                    return
+            self.stop(room, 'Returned to lobby.')
         elif kind == 14:
             now = time.monotonic()
             if not 1 <= len(data) <= 160 or any(c < 32 or c > 126 for c in data):
@@ -323,10 +373,31 @@ class LobbyHost:
             raise ValueError('Unknown lobby message')
 
     async def writer(self, m):
-        while True:
-            packet = await m.queue.get()
-            m.writer.write(struct.pack('<I', len(packet))+packet)
-            await asyncio.wait_for(m.writer.drain(), 5)
+        try:
+            while True:
+                packet = await m.queue.get()
+                m.writer.write(struct.pack('<I', len(packet))+packet)
+                await asyncio.wait_for(m.writer.drain(), 5)
+        except (OSError, asyncio.TimeoutError):
+            # A reset can race with cancellation during shutdown. Close just
+            # this stream so the reader wakes up and releases the lobby seat.
+            m.writer.close()
+
+    @staticmethod
+    async def reject(writer, code):
+        # Same length as the welcome. Older clients reject the non-SGOK magic.
+        writer.write(struct.pack('<4sB7xI', b'SGNO', code, 3))
+        await asyncio.wait_for(writer.drain(), 5)
+
+    def check_deadline(self, room):
+        if room.phase in (1, 2) and time.monotonic() > room.deadline:
+            if room.phase == 1:
+                reason = 'Match loading timed out.'
+            elif room.results:
+                reason = 'Opponent did not confirm the match result.'
+            else:
+                reason = 'Match stopped receiving inputs.'
+            self.stop(room, reason)
 
     async def handle(self, reader, writer, raw):
         _, _, delay, key, build = struct.unpack('<4sBB2x32s16s8x', raw)
@@ -334,41 +405,46 @@ class LobbyHost:
         room = None
         member = None
         writer_task = None
+        reason = 'Opponent disconnected.'
         try:
             token = key.rstrip(b'\0')
             if (delay >= 36 or role not in (1, 2, 3, 4, 5) or raw[7] or raw[56:] != bytes(8)
                     or not build.rstrip(b'\0') or len(token) < 16
                     or any(c not in b'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in token)):
                 return
-            if role == 4:
-                room = next((r for r in self.rooms.values() if r.build == build and len(r.players) < 2 and r.key.startswith(b'quick_')), None)
-                key = room.key if room else (b'quick_'+secrets.token_hex(12).encode()).ljust(32, b'\0')
-            else:
-                room = self.rooms.get(key)
             if role != 5:
+                if role == 4:
+                    room = next((r for r in self.rooms.values()
+                                 if r.quick and r.build == build and len(r.players) < 2), None)
+                    if room is None:
+                        key = (b'quick_'+secrets.token_hex(12).encode()).ljust(32, b'\0')
+                else:
+                    room = self.rooms.get(key)
                 if room is None:
-                    if role not in (1, 4) or len(self.rooms) >= self.max_rooms:
-                        return
-                    room = Room(key, build)
+                    if role not in (1, 4):
+                        return await self.reject(writer, 1)
+                    if len(self.rooms) >= self.max_rooms:
+                        return await self.reject(writer, 2)
+                    room = Room(key, build, quick=role == 4)
                     self.rooms[key] = room
-                elif role == 1 or room.build != build or len(room.members) >= 10:
-                    room = None
-                    return
+                elif role == 1:
+                    return await self.reject(writer, 3)
+                elif room.build != build:
+                    return await self.reject(writer, 4)
+                elif (role == 3 or len(room.players) == 2) and len(room.members)-len(room.players) >= 8:
+                    return await self.reject(writer, 5)
             member = Member(reader, writer, delay, role, last_message=time.monotonic())
             if room:
                 room.members.append(member)
                 self.promote(room)
             side = room.players.index(member) if room and member in room.players else 255
             writer.write(struct.pack('<4sBBBBII', b'SGOK', side, delay, 0, 0, 0, 3))
-            await asyncio.wait_for(writer.drain(), 5)
             writer_task = asyncio.create_task(self.writer(member))
             if room:
                 self.state(room)
-                for i, player in enumerate(room.players):
-                    if player.proposal:
-                        self.send(member, 3, bytes([i])+player.proposal)
-                    self.send(member, 21, bytes([i])+player.voices)
-                if room.phase in (1, 2, 3):
+                self.send_selections(room, member)
+                # New arrivals after the result wait for the next match.
+                if room.phase in (1, 2):
                     self.send(member, 5, room.match)
             else:
                 self.send(member, 1, STATE.pack(0, 255, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, b'', b''))
@@ -376,14 +452,17 @@ class LobbyHost:
             while True:
                 if writer_task.done():
                     writer_task.result()
+                    return
                 if room:
+                    self.check_deadline(room)
                     self.spectators(room)
-                    if room.phase == 1 and time.monotonic() > room.deadline:
-                        self.stop(room, 'Match load/play timeout; return to lobby.')
                 try:
                     prefix = await asyncio.wait_for(reader.readexactly(4), .1)
                 except asyncio.TimeoutError:
-                    if writer.is_closing() or time.monotonic()-member.last_message > 30:
+                    if writer.is_closing():
+                        return
+                    if time.monotonic()-member.last_message > 30:
+                        reason = 'Opponent connection timed out.'
                         return
                     continue
                 length, = struct.unpack('<I', prefix)
@@ -391,6 +470,8 @@ class LobbyHost:
                     return
                 packet = await asyncio.wait_for(reader.readexactly(length), 5)
                 member.last_message = time.monotonic()
+                if packet[0] in (2, 3, 4, 13, 14, 15, 19, 21) and not member.accept_control(member.last_message):
+                    raise ValueError('Too many lobby actions')
                 if room:
                     self.message(room, member, packet)
                 elif packet[0] == 19:
@@ -401,24 +482,21 @@ class LobbyHost:
                     member.name = packet[1:]
                 else:
                     return
-        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError, ValueError, struct.error) as error:
-            if room and member in room.players:
-                self.stop(room, 'A player left or sent invalid data: '+str(error)[:120])
+        except (ValueError, struct.error) as error:
+            reason = 'Invalid player data: '+str(error)[:120]
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError):
+            pass
         finally:
-            if writer_task:
-                writer_task.cancel()
-                await asyncio.gather(writer_task, return_exceptions=True)
             if room and member in room.members:
-                was_player = member in room.players
                 room.members.remove(member)
-                if was_player:
-                    room.players.remove(member)
-                    self.stop(room, 'Opponent disconnected; waiting in lobby.')
-                    self.promote(room)
-                    room.wins = [0, 0]
-                if room.members:
+                if member in room.players:
+                    self.change_players(room, member, reason)
+                elif room.members:
                     self.state(room)
-                else:
+                if not room.members:
                     self.rooms.pop(room.key, None)
                     room.history.close()
             writer.close()
+            if writer_task:
+                writer_task.cancel()
+                await asyncio.gather(writer_task, return_exceptions=True)

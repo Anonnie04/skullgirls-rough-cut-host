@@ -11,6 +11,8 @@ their own license. Their license texts are included in `licenses/` in each build
 
 - Python license: https://docs.python.org/3/license.html
 - PyInstaller licensing: https://pyinstaller.org/en/stable/license.html
+- Python's TLS module uses OpenSSL. OpenSSL 3 is distributed under the
+  Apache License 2.0. See https://openssl-library.org/source/license/.
 
 Skullgirls is a trademark of its respective owners. This is an independent
 community project; no endorsement by the original game's owners is implied.

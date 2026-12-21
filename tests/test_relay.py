@@ -59,6 +59,20 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         bw.write(struct.pack('<I', 4136));await bw.drain()
         self.assertEqual(await asyncio.wait_for(a.read(), 2), b'')
 
+    async def test_abandoned_waiting_room_released(self):
+        self.host.timeout = 30
+        _, writer = await self.connect()
+        # A rejected second hello proves the first room has been registered.
+        wrong, _ = await self.connect(build=b'wrong-build')
+        self.assertEqual(await asyncio.wait_for(wrong.read(), 2), b'')
+        self.assertEqual(len(self.host.rooms), 1)
+        writer.close()
+        await writer.wait_closed()
+        async def released():
+            while self.host.rooms:
+                await asyncio.sleep(.02)
+        await asyncio.wait_for(released(), 2)
+
     async def test_waiting_room_timeout(self):
         reader, _ = await self.connect()
         self.assertEqual(await asyncio.wait_for(reader.read(), 2), b'')

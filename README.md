@@ -8,6 +8,37 @@ ready/load barriers, input relay, late-joining spectators, results, rematches an
 desync checks. It requires no Steam installation, game assets or dedicated GPU.
 Only the players/spectators need their own compatible game and original assets.
 
+## Internet play with TLS
+
+1. Use a reachable host with a DNS name such as `play.example.org`. Obtain
+   a certificate for that name and keep the private key on the server. The
+   examples assume a PEM full chain and a PEM key readable by the service.
+2. Allow inbound TCP on the chosen port (default 24517). If the machine is
+   behind a router, forward that TCP port to it or use a reachable server.
+3. Launch the extracted package with the paths for your certificate and key.
+
+Linux
+
+```sh
+./start-host.sh --bind 0.0.0.0 --cert /etc/rough-cut/fullchain.pem --key /etc/rough-cut/privkey.pem
+```
+
+Windows PowerShell
+
+```powershell
+.\skullgirls-rough-cut-host.exe --bind 0.0.0.0 --cert C:\RoughCut\fullchain.pem --key C:\RoughCut\privkey.pem
+```
+
+Check for **TLS enabled** at startup. Enter the matching DNS name and port
+in the updated game. The client verifies the certificate before sending the
+room code. For a private CA, share its public PEM file through a trusted channel
+and set `ROUGH_CUT_CA_FILE` to its absolute path before starting the game.
+Never distribute the private key. Restart the service after replacing certificates.
+
+TLS protects each client connection to the relay. The host sees lobby and
+game traffic, and anyone who can connect can browse compatible rooms. Room
+codes are public labels. Restrict network access if the server is private.
+
 ## Linux
 
 Download `Skullgirls-Rough-Cut-Host-linux-x86_64.tar.gz`, extract it, and run:
@@ -21,7 +52,7 @@ cd Skullgirls-Rough-Cut-Host-linux-x86_64
 To accept clients on a LAN:
 
 ```sh
-./start-host.sh --bind 0.0.0.0
+./start-host.sh --bind 0.0.0.0 --allow-insecure-lan
 ```
 
 The standalone Linux build targets x86-64 Linux with glibc 2.35 or newer
@@ -29,7 +60,7 @@ The standalone Linux build targets x86-64 Linux with glibc 2.35 or newer
 or ARM, run the source with Python 3.10 or newer; no pip dependencies are needed:
 
 ```sh
-python3 run_host.py --bind 0.0.0.0
+python3 run_host.py --bind 0.0.0.0 --cert fullchain.pem --key privkey.pem
 ```
 
 Stop with Ctrl+C. SIGTERM also shuts down cleanly, including active rooms and
@@ -46,7 +77,7 @@ Host.cmd** to accept clients on other computers. Keep the executable beside its
 From PowerShell, you can also run:
 
 ```powershell
-.\skullgirls-rough-cut-host.exe --bind 0.0.0.0
+.\skullgirls-rough-cut-host.exe --bind 0.0.0.0 --allow-insecure-lan
 ```
 
 The Windows build targets 64-bit Windows 10/11. Stop with Ctrl+C. This initial
@@ -55,7 +86,7 @@ community build is unsigned, so Windows may identify it as an unrecognized app.
 ## Connecting the game
 
 The default listen address is **127.0.0.1:24517**. Use **Versus → Lobby Play**
-or **Quick Match** in Rough Cut, enter the host's IPv4 address and TCP port,
+or **Quick Match** in Rough Cut, enter the server name or IPv4 address and TCP port,
 and create/join a room. Players must use the same simulation build and gameplay
 archives. The host compares the compatibility labels supplied by clients.
 
@@ -64,10 +95,17 @@ two players plus up to eight queued challengers/spectators. The default limit
 is 32 lobbies. Spectators receive confirmed inputs; no game state pointers or
 assets are transmitted. Long spectator histories spill to a temporary file.
 
-Traffic is unencrypted and room codes are not account authentication. Use this
-development host on localhost or a trusted network. Binding `0.0.0.0` opens the
-listener on all IPv4 interfaces; firewall/router configuration is up to the host
-operator. Run the multiplayer server on your own computer or hosting provider.
+Browse Lobbies lists compatible rooms without taking a seat. Room codes are
+visible to compatible browsers. In updated clients, **Enter** joins or queues,
+**S** spectates and **R** refreshes the list. Quick Match pairs players in
+automatically created rooms. A player who joins after a result waits for the
+next game. If play stalls or one player never confirms the result, the room
+returns to the lobby so connected players can try again.
+
+Auto mode uses TLS except for `127.0.0.1`. Press **F3** on the connection
+screen to require TLS on loopback or explicitly select unencrypted Trusted LAN
+mode for a private IPv4 host. Never forward a LAN-only listener to the Internet.
+Use the updated client on every machine.
 
 ## Options
 
@@ -76,6 +114,10 @@ operator. Run the multiplayer server on your own computer or hosting provider.
 --port PORT      TCP port, default 24517 (0 chooses a free port)
 --max-rooms N    Maximum lobbies, default 32
 --timeout N      Legacy relay timeout in seconds, default 30
+--cert PATH      PEM full chain (or HOST_TLS_CERT)
+--key PATH       PEM private key (or HOST_TLS_KEY)
+--max-connections N  Active clients including browsers, default 384
+--allow-insecure-lan  Plaintext on private IPv4 only, incompatible with TLS
 --version       Print the host version
 --help          Show usage
 ```
